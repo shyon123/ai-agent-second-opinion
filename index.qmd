@@ -1,0 +1,228 @@
+---
+title: "Second Opinion: Checking an AI Agent's Data Analysis"
+author: Shyon Ganguly
+format:
+  html:
+    embed-resources: true
+    code-fold: true
+---
+
+```{r}
+#| label: setup
+#| message: false
+library(tidyverse)
+library(readxl)
+library(testthat)
+
+zev <- read_excel(
+  "run-1/data/New_ZEV_Sales_Last_updated_07-17-2026_ada.xlsx",
+  sheet = "County"
+)
+```
+
+## Part 1: Your Original Answer
+
+```{r}
+#| label: original-code
+zev |>
+  filter(`Data Year` == 2026) |>
+  summarize(ytd_2026 = sum(`Number of Vehicles`))
+
+zev |>
+  filter(`Data Year` == 2026) |>
+  group_by(FUEL_TYPE) |>
+  summarize(total = sum(`Number of Vehicles`))
+
+total_ld_sales_ytd <- 865303
+zev |>
+  filter(`Data Year` == 2026) |>
+  summarize(zev_sales = sum(`Number of Vehicles`)) |>
+  mutate(zev_share = zev_sales / total_ld_sales_ytd)
+```
+
+These are my answers from Project 2; none were redone. For 2026 so far (Q1–Q2, preliminary), the total is **151,525** ZEVs. By fuel type, that is **132,453** BEVs (labeled "Electric" in the file), **18,901** PHEVs, and **171** FCEVs (labeled "Hydrogen"). The ZEV share is **17.5%**, but only because I hard-coded the denominator from the dashboard.
+
+a. **One row of the County sheet represents, and so how I counted vehicles:** Each row is a group of new ZEV sales identified by data year, quarter, county, fuel type, make, and model, with the number of vehicles sold in that group. So I counted vehicles by summing `Number of Vehicles`, not by counting rows.
+b. **The share's denominator:** All new light-duty vehicles sold in California in 2026 so far, 865,303, which I read off the dashboard. It isn't in the downloaded data, which only contains ZEVs, so the share can't be computed from the data alone; I hard-coded it.
+
+## Part 2: Hand It Off
+
+- **Model:** gpt-oss (via NRP)
+- **Calls approved:** 9
+- **The agent's answer to question 1:**
+
+  > **2026 ZEV sales (County sheet)**
+  >
+  > | Fuel type | Vehicles sold |
+  > |-----------|---------------|
+  > | Electric | 132 453 |
+  > | Hydrogen | 171 |
+  > | PHEV (plug‑in hybrid) | 18 901 |
+  > | **Total ZEVs** | **151 525** |
+  >
+  > These figures come from the *County* worksheet, filtered to `Data Year == 2026` and summed across all counties and quarters.
+
+- **The agent's answer to question 2:**
+
+  > The workbook contains only zero‑emission vehicle registrations; it does **not** provide the total number of new light‑duty vehicle sales for California in 2026. Without an external data source for the overall light‑duty market, we cannot compute a meaningful share from the supplied file alone.
+  >
+  > *If you can provide a dataset (or a published total) for all new light‑duty vehicle registrations in 2026, I can calculate the ZEV share for you.*
+
+## Part 3: Follow One Number
+
+a. **The number I followed:** 2026 PHEVs, 18,901. It first shows up in the output of call 10, so it was computed, not guessed.
+
+| Step | Tool call (the tool, and the code it ran) | What came back | The claim it supports |
+|------|-------------------------------------------|----------------|-----------------------|
+| 1 | `ls` on `data` | `New_ZEV_Sales_Last_updated_07-17-2026_ada.xlsx` | There's one Excel file. |
+| 2 | `executeCode`: `` sheets <- excel_sheets(excel_path) `` | `Tool input was not valid JSON or did not match the tool's schema.` | None, the code never ran. |
+| 3 | `executeCode`: same code, resent | `[1] "Readme" "County" "ZIP"` | There is a County sheet. |
+| 4 | `executeCode`: `` county_df <- read_excel(excel_path, sheet = 'County') `` | Columns `"Data Year" "Quarter" "COUNTY" "FUEL_TYPE" "MAKE" "MODEL" "Number of Vehicles"` | The columns it needs exist. |
+| 5 | `executeCode`: `` county_df %>% filter(`Data Year` == 2026) %>% distinct(FUEL_TYPE) `` | `Electric` `Hydrogen` `PHEV` | 2026 has three fuel types. |
+| 6 | `executeCode`: `` zip_df <- read_excel(excel_path, sheet = 'ZIP') `` | ZIP sheet columns | None, never used. |
+| 7 | `ls` on `.` | `.posit/` `data/` | None. |
+| 8 | `executeCode`: `` readme_df <- read_excel(excel_path, sheet = 'Readme') `` | `Data as of June 30, 2026`, and a methods line cut off at `examin…` | "2026 so far" means through June 30. |
+| 9 | `executeCode`: same as step 5 plus `arrange(FUEL_TYPE)` | `Electric` `Hydrogen` `PHEV` | Nothing new. |
+| 10 | `executeCode`: `` county_2026 %>% group_by(FUEL_TYPE) %>% summarise(total = sum(`Number of Vehicles`, na.rm=TRUE)) `` | `PHEV       18901` | 2026 PHEVs = 18,901. |
+
+b. **A claim with no tool result behind it:** "**Total ZEVs** | **151 525**". No call ever added the three fuel types together, so the agent did that sum itself. It happens to be right. It also says the file has "registrations", but that word never appears in any output since the Readme line about DMV registrations was cut off.
+
+c. **The share:** It didn't compute one. It said it would need "a dataset (or a published total) for all new light‑duty vehicle registrations in 2026." Its evidence was two `grep` calls for "light" and "Zero Emission" that both returned `(no matches)`, but grep can't read inside an .xlsx file. "Zero Emission" is right there in the Readme title from step 8. The conclusion is still correct, since the file only has ZEVs and I got my denominator (865,303) from the dashboard.
+
+## Part 4: Check Its Work
+
+a. **Testing the agent's code on a few rows I can add up by hand:**
+
+```{r}
+#| label: test-agent-code
+#| error: true
+agent_fuel <- function(county_df) {
+  county_2026 <- county_df %>% filter(`Data Year` == 2026)
+  county_2026 %>% group_by(FUEL_TYPE) %>% summarise(total = sum(`Number of Vehicles`, na.rm=TRUE))
+}
+
+# Two 2026 PHEV rows (4 + 7 = 11), one 2026 Electric row (5),
+# and one 2025 row that should get dropped.
+small <- tibble(
+  `Data Year` = c(2026, 2026, 2026, 2025),
+  Quarter = c(1, 2, 1, 4),
+  COUNTY = c("Alameda", "Alameda", "Santa Clara", "Alameda"),
+  FUEL_TYPE = c("PHEV", "PHEV", "Electric", "Electric"),
+  MAKE = c("Toyota", "Toyota", "Tesla", "Tesla"),
+  MODEL = c("RAV4 Plug-in Hybrid", "RAV4 Plug-in Hybrid", "Model Y", "Model Y"),
+  `Number of Vehicles` = c(4, 7, 5, 100)
+)
+
+expected <- tibble(FUEL_TYPE = c("Electric", "PHEV"), total = c(5, 11))
+
+test_that("agent's fuel-type totals match my hand count", {
+  expect_equal(agent_fuel(small), expected)
+})
+```
+
+The test passes: the agent's pipeline filters the year, groups by fuel type, and sums `Number of Vehicles` instead of counting rows.
+
+```{r}
+#| label: agent-code-rerun
+library(readxl)
+excel_path <- 'run-1/data/New_ZEV_Sales_Last_updated_07-17-2026_ada.xlsx'
+county_df <- read_excel(excel_path, sheet = 'County')
+
+library(dplyr)
+county_2026 <- county_df %>% filter(`Data Year` == 2026)
+summary_fuel <- county_2026 %>% group_by(FUEL_TYPE) %>% summarise(total = sum(`Number of Vehicles`, na.rm=TRUE))
+summary_fuel
+```
+
+b.
+
+| Number | My answer | Agent's code | Agent reported |
+|--------|-----------|--------------|----------------|
+| Electric (BEV) | 132,453 | 132,453 | 132,453 |
+| PHEV | 18,901 | 18,901 | 18,901 |
+| Hydrogen (FCEV) | 171 | 171 | 171 |
+| Total | 151,525 | not computed | 151,525 |
+| Share | 17.5% | not computed | declined |
+
+The fuel-type counts all agree. The total agrees too, but the agent's code never computes it; it added the three numbers itself (Part 3b). On the share, neither of us can get it from the data alone. I used the dashboard's 865,303 for the denominator, and the agent said it needed that number and stopped, which is the more honest answer for this file.
+
+## Part 5: Change One Thing
+
+**What I changed:** The prompt. I added "First establish what one row of the data represents, and show how you checked." By mistake it ended up at the start of the prompt instead of the end, with a stray quote mark, and the question numbers got dropped when I pasted.
+
+| Run | Model | What changed | Total right? | All three fuel types right? | Share | Tool calls | Tokens in | Tokens out |
+|-----|-------|--------------|--------------|-----------------------------|-------|------------|-----------|------------|
+| 1   | gpt-oss | (none)       | Yes | Yes | declined | 9 | 185,496 | 4,308 |
+| 2   | gpt-oss | Added the "one row" line | Yes | Yes | declined | 15 | 290,538 | 7,097 |
+
+Both runs got the same numbers and both declined the share, so the extra line didn't change the answers. It did change how the agent got there. In run 2 it read the whole Readme, quoted the DMV registration line to explain what a row is, and computed the total in code instead of adding it up in its reply. It also spent 7 calls on web fetches looking for a denominator and found nothing, which is most of why it used about 60% more tokens.
+
+Before this run 2 I tried it twice in the run-1 window without restarting R. Both times the agent used objects left over from run 1 instead of reading the file. The second time it left PHEVs out of the ZEV total (132,624) and reported a share of 87.5% by dividing by the ZEV total. That run never loaded the data at all, and it didn't notice.
+
+With one run of each I can't say much. Run 2 was better documented, but the failed attempts show the same model with the same prompt can give very different answers, so the difference here could just be chance.
+
+## Part 6: Clean It Together
+
+```{r}
+#| label: compare-cleanings
+#| message: false
+mine  <- read_csv("project-4/g24-clean.csv")
+agent <- read_csv("run-3/data/clean/clean_state_g24_sov_data.csv")
+cng <- c("CNGDEM01", "CNGDEM02", "CNGIND01", "CNGREP01", "CNGREP02")
+
+# Rows and columns
+tibble(data = c("mine", "agent"),
+       rows = c(nrow(mine), nrow(agent)),
+       cols = c(ncol(mine), ncol(agent)))
+
+# Rows the agent kept that I dropped
+extra <- anti_join(agent, mine, by = "SRPREC_KEY")
+extra |>
+  group_by(no_votes = TOTVOTE == 0, no_district = CDDIST == 0) |>
+  summarize(precincts = n(), house_votes = sum(across(all_of(cng)), na.rm = TRUE))
+
+# Vote columns the agent left as text (still holding "***")
+vote_cols <- names(agent)[which(names(agent) == "ASSAIP01"):which(names(agent) == "USSREP01")]
+left_as_text <- names(Filter(is.character, agent[vote_cols]))
+length(left_as_text)
+head(left_as_text)
+
+# Check both against the official district totals
+official <- read_excel("project-4/g24-results-by-district.xlsx",
+                       col_names = c("label", "cand1", "cand2")) |>
+  filter(label == "District Totals") |>
+  mutate(district = 1:52,
+         official = as.numeric(cand1) + as.numeric(cand2)) |>
+  select(district, official)
+
+district_totals <- function(df) {
+  df |>
+    group_by(CDDIST) |>
+    summarize(total = sum(across(all_of(cng)), na.rm = TRUE))
+}
+
+check <- official |>
+  left_join(rename(district_totals(mine), mine = total), by = c("district" = "CDDIST")) |>
+  left_join(rename(district_totals(agent), agent = total), by = c("district" = "CDDIST")) |>
+  mutate(mine_diff = mine - official, agent_diff = agent - official)
+
+check |> summarize(across(c(official, mine, agent), sum),
+                   districts_that_differ = sum(mine != agent))
+check |> arrange(mine_diff) |> head(5)
+```
+
+The agent and I made the same column decisions: we kept the original names and both dropped every column with only one value, so both files have 54 columns. We differed in two places.
+
+**Rows.** I dropped precincts with no votes (`TOTVOTE == 0`) and the one precinct with no congressional district (`CDDIST == 0`). The agent never looked at rows, so it kept all 25,245, which is 5,219 more than my 20,026. The 5,218 empty precincts have no House votes, so they don't change any total; they're just extra rows. The no-district precinct has 423 House votes (Orange County, `0605999999`). Neither of us can put those in a district, so they don't show up in either set of district totals.
+
+**`***` values.** I turned `***` into NA and made every vote column numeric. The agent only did this for the five House columns, so 39 other vote columns (the Assembly, President, propositions, State Senate, and U.S. Senate) are still text with `***` in them. That doesn't matter for the House, but someone using its file for, say, the presidential vote would get an error or have to clean it again.
+
+**Official totals.** Both data sets give exactly the same total in all 52 districts, 15,103,948 House votes compared with 15,111,243 official. Every district is at or below the official count, by up to 815 votes (District 13). That's what you'd expect from votes we can't place: the precincts reported as `***` to protect privacy, plus the no-district precinct. So for this question the two cleanings agree. The agent's version just carries extra empty rows and leaves the other races uncleaned.
+
+The process was rougher than the result. The agent judged the columns from the first 1,000 rows only, called `USPREP01` the district number and `USPDEM01` the Democratic House vote until I corrected it, and told me the cleaned file was saved when its four attempts to write the script had all failed. It took 16 failed tries before the script was actually written and run.
+
+## Part 7: Your Verdict
+
+For Part 1's questions, I'd publish 151,525 new ZEVs sold in California in the first half of 2026: 132,453 BEVs, 18,901 PHEVs, and 171 FCEVs. These numbers are preliminary, and each row of the County sheet is a count of vehicles, so they have to be summed rather than counted. For the share, I'd publish 17.5%, but only with a note that the denominator (865,303 new light-duty vehicles) comes from the CEC dashboard, not from the downloaded file. The agent was right that the file alone can't give a share. It just backed that up with a grep that couldn't read the file.
+
+I'd let this agent do Project 2's counting with me checking it, but I wouldn't hand it the project. When it worked, it got the right numbers. But it summed the total in its head, guessed at things it never saw (what "registrations" meant, which column held the district), and in one attempt it didn't load the data at all and confidently gave a share of 87.5%. Cleaning was worse: it judged the file from 1,000 rows, misread the House columns until I corrected it, and said the cleaned file was saved when it wasn't. Its final data matched mine on the House totals, but only because I caught those mistakes. My advice to someone learning to use an agent: start each run in a fresh folder and a fresh R session, read every tool call before approving it, and check every number against an actual tool result. And don't believe "I saved the file" until you've looked for the file yourself.

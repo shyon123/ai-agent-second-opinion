@@ -1,0 +1,12 @@
+# Source data: see README for where to download it
+/project-4/
+/run-*/data/
+
+# R and system files
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+.quarto/
+index_files/
+.posit/
