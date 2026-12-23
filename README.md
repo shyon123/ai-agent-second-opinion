@@ -4,6 +4,8 @@ Can you trust an AI agent with a data analysis you've already done yourself? I g
 Posit Assistant) questions I had already answered about California zero-emission vehicle sales, then a data
 cleaning job, and checked its work against mine.
 
+[Read the full report](https://shyon123.github.io/ai-agent-second-opinion/).
+
 ## What I found
 
 - **Counts: right.** It matched my 2026 totals: 132,453 battery electric, 18,901 plug-in hybrid, and 171
@@ -20,7 +22,7 @@ every number against an actual tool result.
 
 | Path | Contents |
 |---|---|
-| [`index.html`](index.html) | The full report. Download it and open it in a browser. |
+| [`index.html`](index.html) | The rendered report |
 | [`index.qmd`](index.qmd) | Report source |
 | `run-1/` | Agent answers the vehicle questions |
 | `run-2/` | Same questions, with one line added to the prompt |
